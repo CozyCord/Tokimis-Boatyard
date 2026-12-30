@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "beachparty:item/floaty_boat",
+    "layer1": "tokimiboatyard:item/overlay/floaty/chest"
+  }
+}

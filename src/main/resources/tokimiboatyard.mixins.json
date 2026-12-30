@@ -4,7 +4,10 @@
   "package": "net.cozystudios.tokimiboatyard.mixin",
   "compatibilityLevel": "JAVA_17",
   "mixins": [
-    "BoatEntitySpeedMixin"
+    "BoatEntityHullMixin",
+    "BoatEntitySpeedMixin",
+    "EntityMixin",
+    "ServerPlayNetworkHandlerMixin"
   ],
   "client": [
     "client.ResourcePackManagerMixin"

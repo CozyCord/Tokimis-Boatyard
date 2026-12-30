@@ -20,9 +20,16 @@ public record BoatWood(
             : id.getNamespace() + "_" + id.getPath();
     }
 
+    public BoatWood withBaseItem(Item item) {
+        return new BoatWood(id, entityTexture, itemIconLayer, vanillaType, displayName, isRaft, item);
+    }
+
     public String overlayShape() {
         if (isRaft) return "raft";
-        if (id.getNamespace().equals("beachparty") && id.getPath().equals("floaty")) return "floaty";
-        return "boat";
+        return isFloaty() ? "floaty" : "boat";
+    }
+
+    public boolean isFloaty() {
+        return id.getNamespace().equals("beachparty") && id.getPath().equals("floaty");
     }
 }

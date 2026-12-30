@@ -1,5 +1,7 @@
 package net.cozystudios.tokimiboatyard;
 
+import net.cozystudios.tokimiboatyard.entity.client.FloatyBoatModel;
+import net.cozystudios.tokimiboatyard.entity.client.FloatyChestBoatRenderer;
 import net.cozystudios.tokimiboatyard.entity.client.ModModelLayers;
 import net.cozystudios.tokimiboatyard.entity.client.UpgradedBoatBandModel;
 import net.cozystudios.tokimiboatyard.entity.client.UpgradedBoatPartRenderer;
@@ -26,6 +28,11 @@ public class TokimiBoatyardClient implements ClientModInitializer {
             ModModelLayers.UPGRADED_RAFT_CHUNK, ChestRaftEntityModel::getTexturedModelData);
         EntityModelLayerRegistry.registerModelLayer(
             ModModelLayers.UPGRADED_RAFT_BAND, UpgradedRaftBandModel::getTexturedModelData);
+        EntityModelLayerRegistry.registerModelLayer(
+            ModModelLayers.FLOATY_BOAT, FloatyBoatModel::getTexturedModelData);
+        EntityModelLayerRegistry.registerModelLayer(
+            ModModelLayers.FLOATY_BOAT_BAND, FloatyBoatModel::getBandModelData);
+        EntityRendererRegistry.register(ModEntities.FLOATY_CHEST_BOAT, FloatyChestBoatRenderer::new);
         EntityRendererRegistry.register(ModEntities.UPGRADED_BOAT, UpgradedBoatRenderer::new);
         EntityRendererRegistry.register(ModEntities.UPGRADED_BOAT_PART, UpgradedBoatPartRenderer::new);
         HandledScreens.register(ModScreens.UPGRADED_BOAT, UpgradedBoatScreen::new);

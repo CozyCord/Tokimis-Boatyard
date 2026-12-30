@@ -24,6 +24,7 @@
   "recommends": {
     "jei": "*"
   },
+  "accessWidener": "tokimiboatyard.accesswidener",
   "mixins": [
     "tokimiboatyard.mixins.json"
   ],

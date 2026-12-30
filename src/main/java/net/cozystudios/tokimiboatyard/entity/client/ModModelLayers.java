@@ -17,5 +17,11 @@ public final class ModModelLayers {
     public static final EntityModelLayer UPGRADED_RAFT_BAND =
         new EntityModelLayer(new Identifier(TokimiBoatyard.MOD_ID, "upgraded_raft_band"), "main");
 
+    public static final EntityModelLayer FLOATY_BOAT =
+        new EntityModelLayer(new Identifier(TokimiBoatyard.MOD_ID, "floaty_boat"), "main");
+
+    public static final EntityModelLayer FLOATY_BOAT_BAND =
+        new EntityModelLayer(new Identifier(TokimiBoatyard.MOD_ID, "floaty_boat_band"), "main");
+
     private ModModelLayers() {}
 }

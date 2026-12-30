@@ -6,5 +6,9 @@
     "entity.tokimiboatyard.upgraded_boat.diamond":  "Diamond Chest Boat",
     "entity.tokimiboatyard.upgraded_boat.netherite":  "Netherite Chest Boat",
     "entity.tokimiboatyard.upgraded_boat":  "Upgraded Chest Boat",
+    "entity.tokimiboatyard.upgraded_boat_part":  "Upgraded Chest Boat",
+    "entity.tokimiboatyard.floaty_chest_boat":  "Floaty Chest Boat",
+    "item.tokimiboatyard.floaty_chest_boat":  "Floaty Chest Boat",
+    "container.tokimiboatyard.chest_boat":  "%s",
     "itemGroup.tokimiboatyard":  "Tokimi's Boatyard"
 }

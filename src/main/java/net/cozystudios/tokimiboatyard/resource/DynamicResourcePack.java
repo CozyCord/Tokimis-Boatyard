@@ -81,7 +81,12 @@ public class DynamicResourcePack implements ResourcePack {
         String overlayPath = shape.equals("boat")
             ? "item/overlay/" + tier.id()
             : "item/overlay/" + shape + "/" + tier.id();
-        textures.put("layer1", TokimiBoatyard.MOD_ID + ":" + overlayPath);
+        if (shape.equals("floaty")) {
+            textures.put("layer1", TokimiBoatyard.MOD_ID + ":item/overlay/floaty/chest");
+            textures.put("layer2", TokimiBoatyard.MOD_ID + ":" + overlayPath);
+        } else {
+            textures.put("layer1", TokimiBoatyard.MOD_ID + ":" + overlayPath);
+        }
         model.put("textures", textures);
         return GSON.toJson(model);
     }

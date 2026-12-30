@@ -1,6 +1,7 @@
 package net.cozystudios.tokimiboatyard.registry;
 
 import net.cozystudios.tokimiboatyard.TokimiBoatyard;
+import net.cozystudios.tokimiboatyard.entity.FloatyChestBoatEntity;
 import net.cozystudios.tokimiboatyard.entity.UpgradedBoatEntity;
 import net.cozystudios.tokimiboatyard.entity.UpgradedBoatPart;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricEntityTypeBuilder;
@@ -27,10 +28,19 @@ public final class ModEntities {
         Registries.ENTITY_TYPE,
         new Identifier(TokimiBoatyard.MOD_ID, "upgraded_boat_part"),
         FabricEntityTypeBuilder.<UpgradedBoatPart>create(SpawnGroup.MISC, UpgradedBoatPart::new)
-            .dimensions(EntityDimensions.fixed(1.0F, 0.5625F))
+            .dimensions(EntityDimensions.fixed(1.375F, 0.5625F))
             .trackRangeChunks(10)
             .trackedUpdateRate(3)
             .forceTrackedVelocityUpdates(true)
+            .build()
+    );
+
+    public static final EntityType<FloatyChestBoatEntity> FLOATY_CHEST_BOAT = Registry.register(
+        Registries.ENTITY_TYPE,
+        new Identifier(TokimiBoatyard.MOD_ID, "floaty_chest_boat"),
+        FabricEntityTypeBuilder.<FloatyChestBoatEntity>create(SpawnGroup.MISC, FloatyChestBoatEntity::new)
+            .dimensions(EntityDimensions.fixed(1.375F, 0.5625F))
+            .trackRangeChunks(10)
             .build()
     );
 

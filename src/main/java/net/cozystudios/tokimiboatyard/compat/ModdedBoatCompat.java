@@ -5,6 +5,8 @@ import com.google.gson.JsonParser;
 import net.cozystudios.tokimiboatyard.TokimiBoatyard;
 import net.cozystudios.tokimiboatyard.data.BoatWood;
 import net.cozystudios.tokimiboatyard.data.BoatWoodRegistry;
+import net.cozystudios.tokimiboatyard.registry.ModItems;
+import net.fabricmc.fabric.api.event.registry.RegistryEntryAddedCallback;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
 import net.minecraft.entity.vehicle.BoatEntity;
@@ -12,11 +14,13 @@ import net.minecraft.item.Item;
 import net.minecraft.item.Items;
 import net.minecraft.registry.Registries;
 import net.minecraft.util.Identifier;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
@@ -36,8 +40,14 @@ public final class ModdedBoatCompat {
 
     public static void registerAll() {
         registerVanillaWoods();
+        ModItems.registerFloatyChestBoat();
         scanEnumExtensions();
-        scanModdedItems();
+        for (Identifier itemId : new ArrayList<>(Registries.ITEM.getIds())) registerModdedItem(itemId);
+        for (BoatWood w : BoatWoodRegistry.all()) ModItems.registerTiers(w);
+        RegistryEntryAddedCallback.event(Registries.ITEM).register((rawId, itemId, item) -> {
+            BoatWood added = registerModdedItem(itemId);
+            if (added != null) ModItems.registerTiers(added);
+        });
         TokimiBoatyard.LOGGER.info("Registered {} boat wood variants", BoatWoodRegistry.all().size());
         for (BoatWood w : BoatWoodRegistry.all()) {
             TokimiBoatyard.LOGGER.info("  wood={} iconLayer={} entity={} baseItem={}",
@@ -139,34 +149,35 @@ public final class ModdedBoatCompat {
         return null;
     }
 
-    private static void scanModdedItems() {
-        for (Identifier itemId : Registries.ITEM.getIds()) {
-            if (!ALLOWED_NAMESPACES.contains(itemId.getNamespace())) continue;
-            String path = itemId.getPath();
-            if (!path.endsWith("_chest_boat")) continue;
+    private static @Nullable BoatWood registerModdedItem(Identifier itemId) {
+        String namespace = itemId.getNamespace();
+        String path = itemId.getPath();
+        if (!namespace.equals("minecraft") && !ALLOWED_NAMESPACES.contains(namespace)) return null;
+        if (!path.endsWith("_chest_boat")) return null;
 
-            String wood = path.substring(0, path.length() - "_chest_boat".length());
-            Identifier woodId = new Identifier(itemId.getNamespace(), wood);
-            if (BoatWoodRegistry.has(woodId)) continue;
+        String wood = path.substring(0, path.length() - "_chest_boat".length());
+        Identifier woodId = new Identifier(namespace, wood);
+        BoatWood known = BoatWoodRegistry.get(woodId);
+        if (known != null && known.baseChestBoatItem() != null) return null;
 
-            Item baseItem = Registries.ITEM.get(itemId);
-            if (baseItem == Items.AIR) continue;
+        Item baseItem = Registries.ITEM.get(itemId);
+        if (baseItem == Items.AIR) return null;
 
-            BoatEntity.Type matchedType = findEnumTypeByName(itemId.getNamespace() + "_" + wood);
-
-            Identifier fallbackIcon = new Identifier(itemId.getNamespace(), "item/" + wood + "_chest_boat");
-            Identifier itemIcon = resolveLayer0(itemId.getNamespace(), wood, fallbackIcon);
-
-            BoatWoodRegistry.register(new BoatWood(
-                woodId,
-                new Identifier(itemId.getNamespace(), "textures/entity/chest_boat/" + wood + ".png"),
-                itemIcon,
-                matchedType,
-                prettify(wood),
-                false,
-                baseItem
-            ));
-        }
+        BoatWood boatWood = new BoatWood(
+            woodId,
+            known != null ? known.entityTexture()
+                : new Identifier(namespace, "textures/entity/chest_boat/" + wood + ".png"),
+            resolveLayer0(namespace, wood, new Identifier(namespace, "item/" + wood + "_chest_boat")),
+            known != null ? known.vanillaType() : findEnumTypeByName(namespace + "_" + wood),
+            prettify(wood),
+            false,
+            baseItem
+        );
+        Item floaty = ModItems.floatyChestBoat();
+        if (boatWood.isFloaty() && floaty != null) boatWood = boatWood.withBaseItem(floaty);
+        BoatWoodRegistry.register(boatWood);
+        BoatWoodRegistry.addBaseItem(baseItem, boatWood);
+        return boatWood;
     }
 
     private static BoatEntity.Type findEnumTypeByName(String name) {

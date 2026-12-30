@@ -2,14 +2,15 @@ package net.cozystudios.tokimiboatyard.entity;
 
 import net.cozystudios.tokimiboatyard.registry.ModEntities;
 import net.cozystudios.tokimiboatyard.registry.ModItems;
+import net.cozystudios.tokimiboatyard.screen.UpgradedBoatMenu;
 import net.cozystudios.tokimiboatyard.screen.UpgradedBoatScreenHandler;
 import net.fabricmc.fabric.api.screenhandler.v1.ExtendedScreenHandlerFactory;
+import net.minecraft.block.BlockState;
 import net.minecraft.entity.Dismounting;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityPose;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
-import net.minecraft.entity.MovementType;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.data.DataTracker;
 import net.minecraft.entity.data.TrackedData;
@@ -22,6 +23,7 @@ import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.entity.RideableInventory;
 import net.minecraft.entity.vehicle.BoatEntity;
 import net.minecraft.entity.vehicle.VehicleInventory;
+import net.minecraft.fluid.FluidState;
 import net.minecraft.inventory.Inventories;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
@@ -71,6 +73,8 @@ public class UpgradedBoatEntity extends BoatEntity implements RideableInventory,
 
     public static final int MAX_EXTRA_SEATS = 6;
 
+    private static final int[] PLACEMENT_TURNS = {0, 45, -45, 90, -90, 135, -135, 180};
+
     private DefaultedList<ItemStack> inventory =
         DefaultedList.ofSize(BoatTier.COPPER.slots(), ItemStack.EMPTY);
 
@@ -79,8 +83,7 @@ public class UpgradedBoatEntity extends BoatEntity implements RideableInventory,
 
     private int pendingSeat = -1;
 
-    private float lastSafeYaw;
-    private boolean lastSafeInitialized = false;
+    private boolean steering = false;
 
     private boolean destroying = false;
     private boolean partsBeingDiscarded = false;
@@ -111,7 +114,8 @@ public class UpgradedBoatEntity extends BoatEntity implements RideableInventory,
 
     public Identifier getWoodId() {
         String s = this.dataTracker.get(WOOD_ID);
-        return s == null || s.isEmpty() ? DEFAULT_WOOD_ID : Identifier.tryParse(s);
+        Identifier id = s == null || s.isEmpty() ? null : Identifier.tryParse(s);
+        return id == null ? DEFAULT_WOOD_ID : id;
     }
 
     public void setWoodId(Identifier id) {
@@ -144,11 +148,8 @@ public class UpgradedBoatEntity extends BoatEntity implements RideableInventory,
     }
 
     public void setTier(BoatTier tier) {
-        BoatTier previous = getTier();
         this.dataTracker.set(TIER, tier.ordinal());
         this.resizeInventoryForTier();
-        if (!this.getWorld().isClient && previous != tier) {
-        }
     }
 
 
@@ -158,12 +159,8 @@ public class UpgradedBoatEntity extends BoatEntity implements RideableInventory,
 
     public void setExtraSeats(int n) {
         int clamped = Math.max(0, Math.min(MAX_EXTRA_SEATS, n));
-        int previous = getExtraSeats();
-        if (clamped == previous) return;
+        if (clamped == getExtraSeats()) return;
         this.dataTracker.set(EXTRA_SEATS, clamped);
-        if (!this.getWorld().isClient) {
-            respawnParts();
-        }
     }
 
     public int getTotalSeats() {
@@ -200,27 +197,9 @@ public class UpgradedBoatEntity extends BoatEntity implements RideableInventory,
             UpgradedBoatPart part = new UpgradedBoatPart(ModEntities.UPGRADED_BOAT_PART, this.getWorld());
             part.setIndex(i);
             part.setOffsetZ(-i * SEGMENT_SPACING);
-            part.setPosition(this.getX(), this.getY(), this.getZ());
-            this.getWorld().spawnEntity(part);
-            part.startRiding(this, true);
-        }
-    }
-
-    private void trimExcessParts(int keep) {
-        this.partsBeingDiscarded = true;
-        try {
-            int kept = 0;
-            for (Entity e : new ArrayList<>(this.getPassengerList())) {
-                if (!(e instanceof UpgradedBoatPart)) continue;
-                if (kept < keep) {
-                    kept++;
-                } else {
-                    e.stopRiding();
-                    e.discard();
-                }
-            }
-        } finally {
-            this.partsBeingDiscarded = false;
+            Vec3d pos = segmentPos(i);
+            part.refreshPositionAndAngles(pos.x, pos.y, pos.z, this.getYaw(), 0.0F);
+            if (this.getWorld().spawnEntity(part)) part.startRiding(this, true);
         }
     }
 
@@ -240,7 +219,8 @@ public class UpgradedBoatEntity extends BoatEntity implements RideableInventory,
     }
 
     private long currentPartCount() {
-        return this.getPassengerList().stream().filter(e -> e instanceof UpgradedBoatPart).count();
+        return this.getPassengerList().stream()
+            .filter(e -> e instanceof UpgradedBoatPart && !e.isRemoved()).count();
     }
 
 
@@ -366,7 +346,7 @@ public class UpgradedBoatEntity extends BoatEntity implements RideableInventory,
     private boolean isExcessPart() {
         int count = 0;
         for (Entity p : this.getPassengerList()) {
-            if (p instanceof UpgradedBoatPart) count++;
+            if (p instanceof UpgradedBoatPart && !p.isRemoved()) count++;
         }
         return count >= getExtraParts();
     }
@@ -460,89 +440,146 @@ public class UpgradedBoatEntity extends BoatEntity implements RideableInventory,
         if (getTier().fireproof() && !this.getWorld().isClient) {
             this.setFireTicks(0);
         }
+        this.steering = this.isLogicalSideForUpdatingMovement();
         super.tick();
+        this.steering = false;
         if (getTier().fireproof()) {
             applyLavaBuoyancy();
         }
 
-        if (!this.getWorld().isClient && this.isAlive() && this.age > 20 && this.age % 20 == 0) {
-            int expected = getExtraParts();
-            long actual = currentPartCount();
-            if (actual < expected) {
-                respawnParts();
-            } else if (actual > expected) {
-                trimExcessParts(expected);
-            }
-            pruneStaleSeats();
+        if (this.getWorld().isClient || !this.isAlive()) return;
+        if (this.age <= 1 || this.age % 10 == 0) {
+            if (currentPartCount() != getExtraParts()) respawnParts();
         }
-
-        if (!this.getWorld().isClient) {
-            autoMountNearby();
-        }
-
-        if (!this.getWorld().isClient && getExtraParts() > 0 && this.isAlive()) {
-            validateNoClipOrRollback();
-        }
+        if (this.age > 20 && this.age % 20 == 0) pruneStaleSeats();
+        autoMountNearby();
     }
 
-    private void validateNoClipOrRollback() {
-        this.setBoundingBox(calculateBoundingBox());
-        boolean overlapsTerrain =
-            this.getWorld().getBlockCollisions(this, this.getBoundingBox()).iterator().hasNext();
+    public Vec3d segmentPos(double segment) {
+        float rad = this.getYaw() * ((float) Math.PI / 180F);
+        return new Vec3d(
+            this.getX() + Math.sin(rad) * segment * SEGMENT_SPACING,
+            this.getY(),
+            this.getZ() - Math.cos(rad) * segment * SEGMENT_SPACING);
+    }
 
-        if (!overlapsTerrain) {
-            this.lastSafeYaw = this.getYaw();
-            this.lastSafeInitialized = true;
-            return;
+    private Box segmentBox(double segment) {
+        return this.getDimensions(this.getPose()).getBoxAt(segmentPos(segment));
+    }
+
+    private List<Box> hullBoxes() {
+        List<Box> boxes = new ArrayList<>();
+        for (int i = 0; i <= getExtraParts() * 2; i++) boxes.add(segmentBox(i / 2.0));
+        return boxes;
+    }
+
+    public Box hullBounds() {
+        return segmentBox(0).union(segmentBox(getExtraParts()));
+    }
+
+    private boolean hullHitsBlocks() {
+        for (Box box : hullBoxes()) {
+            if (this.getWorld().getBlockCollisions(this, box).iterator().hasNext()) return true;
         }
+        return false;
+    }
 
-        if (!this.lastSafeInitialized) return;
+    private boolean hullFits() {
+        for (Box box : hullBoxes()) {
+            if (!this.getWorld().isSpaceEmpty(this, box)) return false;
+        }
+        return true;
+    }
 
-        super.setYaw(this.lastSafeYaw);
-        this.setBoundingBox(calculateBoundingBox());
-        for (Entity passenger : this.getPassengerList()) {
-            if (passenger instanceof UpgradedBoatPart) {
-                this.updatePassengerPosition(passenger, Entity::setPos);
+    public boolean fitIntoWorld() {
+        Vec3d start = this.getPos();
+        float facing = this.getYaw();
+        for (int turn : PLACEMENT_TURNS) {
+            this.setYaw(facing + turn);
+            double reach = getExtraParts() * SEGMENT_SPACING + 0.75;
+            Vec3d forward = start.subtract(this.segmentPos(1)).normalize();
+            for (double d = 0.0; d <= reach; d += 0.25) {
+                this.setPosition(start.add(forward.multiply(d)));
+                if (!this.getWorld().isSpaceEmpty(this, segmentBox(0))) break;
+                if (hullFits()) {
+                    this.resetPosition();
+                    return true;
+                }
             }
+            this.setPosition(start);
+            if (getExtraParts() == 0) break;
         }
+        this.setYaw(facing);
+        return false;
+    }
+
+    public boolean movesAsLongHull() {
+        return getExtraParts() > 0 && this.isLogicalSideForUpdatingMovement();
+    }
+
+    public Vec3d limitHullMovement(Vec3d movement) {
+        Vec3d allowed = movement;
+        for (Box box : hullBoxes()) {
+            if (allowed.lengthSquared() == 0.0) break;
+            allowed = Entity.adjustMovementForCollisions(this, allowed, box, this.getWorld(),
+                this.getWorld().getEntityCollisions(this, box.stretch(allowed)));
+        }
+        return allowed;
+    }
+
+    @Override
+    public float getWaterHeightBelow() {
+        Box own = this.getBoundingBox();
+        this.setBoundingBox(hullBounds());
+        float height = super.getWaterHeightBelow();
+        this.setBoundingBox(own);
+        return height;
+    }
+
+    @Override
+    public Box getVisibilityBoundingBox() {
+        return hullBounds().expand(0.25);
+    }
+
+    @Override
+    protected void fall(double heightDifference, boolean onGround, BlockState state, BlockPos landedPosition) {
+        if (onGround && this.fallDistance > 3.0F) this.onLanding();
+        super.fall(heightDifference, onGround, state, landedPosition);
     }
 
     public void autoMountNearby() {
-        Box expanded = this.getBoundingBox().expand(0.75, 0.0, 0.75);
-        List<Entity> nearby = this.getWorld().getOtherEntities(this, expanded,
-            e -> !e.isSpectator() && e.canHit());
-        for (Entity e : nearby) {
-            if (e.hasVehicle()) continue;
-            if (e instanceof UpgradedBoatPart) continue;
-            if (e instanceof PlayerEntity) continue;
-            if (!(e instanceof LivingEntity)) continue;
-            if (!(e instanceof PassiveEntity)) continue;
-            if (e instanceof WaterCreatureEntity) continue;
-            if (e.getWidth() >= this.getWidth()) continue;
-            if (!canAddPassenger(e)) continue;
+        boolean playerDriving = this.getControllingPassenger() instanceof PlayerEntity;
+        for (int segment = 0; segment <= getExtraParts(); segment++) {
+            Box hull = segmentBox(segment);
+            Box near = hull.expand(0.2, -0.01, 0.2);
+            List<Entity> nearby = this.getWorld().getOtherEntities(this, hull.expand(0.75, 0.0, 0.75),
+                e -> !e.isSpectator() && e.canHit());
+            for (Entity e : nearby) {
+                if (e.hasVehicle() || e instanceof PlayerEntity) continue;
+                if (!(e instanceof LivingEntity) || e instanceof WaterCreatureEntity) continue;
+                if (!(e instanceof PassiveEntity)
+                    && (playerDriving || !near.intersects(e.getBoundingBox()))) continue;
+                if (e.getWidth() >= this.getWidth()) continue;
+                if (!canAddPassenger(e)) continue;
 
-            int segment = closestSegment(e);
-            int seat = firstFreeSeatInSegment(segment);
-            if (seat < 0) seat = firstFreeSeat();
-            if (seat < 0) continue;
-            setPendingSeat(seat);
-            e.startRiding(this);
-            setPendingSeat(-1);
+                int seat = firstFreeSeatInSegment(closestSegment(e));
+                if (seat < 0) seat = firstFreeSeat();
+                if (seat < 0) return;
+                setPendingSeat(seat);
+                e.startRiding(this);
+                setPendingSeat(-1);
+            }
         }
     }
 
     private int closestSegment(Entity e) {
-        float yawRad = this.getYaw() * ((float) Math.PI / 180F);
-        double sin = Math.sin(yawRad);
-        double cos = Math.cos(yawRad);
         int bestSegment = 0;
         double bestDistSq = Double.MAX_VALUE;
         int totalSegments = getExtraParts() + 1;
         for (int i = 0; i < totalSegments; i++) {
-            double segX = this.getX() + i * SEGMENT_SPACING * sin;
-            double segZ = this.getZ() - i * SEGMENT_SPACING * cos;
-            double dx = e.getX() - segX;
-            double dz = e.getZ() - segZ;
+            Vec3d seg = segmentPos(i);
+            double dx = e.getX() - seg.x;
+            double dz = e.getZ() - seg.z;
             double distSq = dx * dx + dz * dz;
             if (distSq < bestDistSq) {
                 bestDistSq = distSq;
@@ -552,21 +589,27 @@ public class UpgradedBoatEntity extends BoatEntity implements RideableInventory,
         return bestSegment;
     }
 
-    private void applyLavaBuoyancy() {
-        BlockPos here = getBlockPos();
-        BlockPos below = here.down();
-        boolean inLava = this.getWorld().getFluidState(here).isIn(FluidTags.LAVA);
-        boolean overLava = this.getWorld().getFluidState(below).isIn(FluidTags.LAVA);
-        if (!inLava && !overLava) return;
-        Vec3d v = this.getVelocity();
-        double vy = v.y;
-        if (inLava) {
-            vy = Math.max(vy + 0.04, 0.03);
-            vy = Math.min(vy, 0.12);
-        } else if (vy < 0) {
-            vy = 0;
+    private double lavaSurface() {
+        double surface = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i <= getExtraParts(); i++) {
+            Vec3d seg = segmentPos(i);
+            for (int dy = 1; dy >= -1; dy--) {
+                BlockPos pos = BlockPos.ofFloored(seg.x, seg.y + dy, seg.z);
+                FluidState fluid = this.getWorld().getFluidState(pos);
+                if (!fluid.isIn(FluidTags.LAVA)) continue;
+                surface = Math.max(surface, pos.getY() + fluid.getHeight(this.getWorld(), pos));
+                break;
+            }
         }
-        this.setVelocity(v.x * 0.9, vy, v.z * 0.9);
+        return surface;
+    }
+
+    private void applyLavaBuoyancy() {
+        double depth = lavaSurface() - this.getY();
+        if (depth < -0.3) return;
+        Vec3d v = this.getVelocity();
+        double lift = MathHelper.clamp(depth * 0.3, -0.05, 0.12) + 0.04;
+        this.setVelocity(v.x * 0.9, lift, v.z * 0.9);
         this.fallDistance = 0;
     }
 
@@ -605,7 +648,11 @@ public class UpgradedBoatEntity extends BoatEntity implements RideableInventory,
 
     @Override
     public boolean canPlayerUse(PlayerEntity player) {
-        return !this.isRemoved() && this.squaredDistanceTo(player) <= 64.0;
+        if (this.isRemoved()) return false;
+        for (int i = 0; i <= getExtraParts(); i++) {
+            if (player.squaredDistanceTo(segmentPos(i)) <= 64.0) return true;
+        }
+        return false;
     }
 
     @Override
@@ -698,6 +745,12 @@ public class UpgradedBoatEntity extends BoatEntity implements RideableInventory,
     }
 
     @Override
+    public ActionResult open(PlayerEntity player) {
+        player.openHandledScreen(new UpgradedBoatMenu(this));
+        return this.getWorld().isClient ? ActionResult.SUCCESS : ActionResult.CONSUME;
+    }
+
+    @Override
     public void openInventory(PlayerEntity player) {
         ActionResult result = this.open(player);
         if (result.isAccepted() && !this.getWorld().isClient) {
@@ -759,66 +812,19 @@ public class UpgradedBoatEntity extends BoatEntity implements RideableInventory,
     protected void dropItems(DamageSource source) {
         if (!this.getWorld().isClient) {
             this.dropStack(createItemStackWithNbt());
+            if (source.getSource() instanceof PlayerEntity player) {
+                PiglinBrain.onGuardedBlockInteracted(player, true);
+            }
         }
-    }
-
-
-    private static final double PART_HALF_WIDTH = 0.5;
-
-    @Override
-    protected Box calculateBoundingBox() {
-        Box head = super.calculateBoundingBox();
-        int extraParts = getExtraParts();
-        if (extraParts == 0) return head;
-
-        double minX = head.minX, maxX = head.maxX;
-        double minY = head.minY, maxY = head.maxY;
-        double minZ = head.minZ, maxZ = head.maxZ;
-
-        float rad = getYaw() * ((float) Math.PI / 180F);
-        double sin = Math.sin(rad);
-        double cos = Math.cos(rad);
-        double headX = this.getX();
-        double headZ = this.getZ();
-
-        for (int i = 1; i <= extraParts; i++) {
-            double partCenterX = headX + sin * i * SEGMENT_SPACING;
-            double partCenterZ = headZ - cos * i * SEGMENT_SPACING;
-            minX = Math.min(minX, partCenterX - PART_HALF_WIDTH);
-            maxX = Math.max(maxX, partCenterX + PART_HALF_WIDTH);
-            minZ = Math.min(minZ, partCenterZ - PART_HALF_WIDTH);
-            maxZ = Math.max(maxZ, partCenterZ + PART_HALF_WIDTH);
-        }
-        return new Box(minX, minY, minZ, maxX, maxY, maxZ);
-    }
-
-    @Override
-    public void move(MovementType type, Vec3d movement) {
-        this.setBoundingBox(calculateBoundingBox());
-        super.move(type, movement);
     }
 
     @Override
     public void setYaw(float yaw) {
-        if (this.getWorld() == null || getExtraParts() == 0) {
-            super.setYaw(yaw);
-            return;
-        }
-        if (yaw == this.getYaw()) {
-            return;
-        }
         float oldYaw = this.getYaw();
-        Box oldBox = calculateBoundingBox();
         super.setYaw(yaw);
-        Box newBox = calculateBoundingBox();
-        boolean newOverlaps =
-            this.getWorld().getBlockCollisions(this, newBox).iterator().hasNext();
-        if (!newOverlaps) return;
-        boolean oldOverlaps =
-            this.getWorld().getBlockCollisions(this, oldBox).iterator().hasNext();
-        if (!oldOverlaps) {
-            super.setYaw(oldYaw);
-        }
+        if (!this.steering || yaw == oldYaw || getExtraParts() == 0 || !hullHitsBlocks()) return;
+        super.setYaw(oldYaw);
+        if (hullHitsBlocks()) super.setYaw(yaw);
     }
 
     public ItemStack createItemStackWithNbt() {
@@ -836,7 +842,10 @@ public class UpgradedBoatEntity extends BoatEntity implements RideableInventory,
     }
 
     @Override
-    public Item asItem() { return ModItems.get(getTier(), getWoodId()); }
+    public Item asItem() {
+        Item item = ModItems.get(getTier(), getWoodId());
+        return item != null ? item : ModItems.get(getTier(), DEFAULT_WOOD_ID);
+    }
 
 
     @Override

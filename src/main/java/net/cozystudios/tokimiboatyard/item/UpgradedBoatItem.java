@@ -92,11 +92,11 @@ public class UpgradedBoatItem extends Item {
         boat.setTier(this.tier);
         boat.setExtraSeats(readExtraSeats(stack));
         boat.setYaw(user.getYaw());
-        if (!world.isSpaceEmpty(boat, boat.getBoundingBox())) {
+        if (!boat.fitIntoWorld()) {
             return TypedActionResult.fail(stack);
         }
         if (!world.isClient) {
-            world.spawnEntity(boat);
+            if (!world.spawnEntity(boat)) return TypedActionResult.fail(stack);
             boat.createBoatParts();
             world.emitGameEvent(user, GameEvent.ENTITY_PLACE, blockHit.getPos());
             if (!user.getAbilities().creativeMode) stack.decrement(1);
